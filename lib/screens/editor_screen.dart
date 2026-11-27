@@ -31,7 +31,9 @@ class _EditorScreenState extends State<EditorScreen> {
   String? _videoPath, _audioPath, _audioName;
   double _videoDur = 0, _audioDur = 0, _audioStart = 0, _volume = 1;
   RangeValues _range = const RangeValues(0, 5);
-  bool _keepOriginal = true, _alsoVideo = true, _recording = false, _busy = false;
+  bool _keepOriginal = true, _alsoVideo = false, _recording = false, _busy = false;
+  double _progress = 0;
+  String _stage = '';
   Timer? _stop;
 
   double get _dur => _range.end - _range.start;
@@ -153,12 +155,42 @@ class _EditorScreenState extends State<EditorScreen> {
       keepOriginalAudio: _keepOriginal,
       volume: _volume,
     );
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _progress = 0;
+      _stage = 'Preparando…';
+    });
+    double wp = 0, ap = 0;
+    void tick(String stage) {
+      if (!mounted) return;
+      final v = 0.9 * wp + 0.1 * ap;
+      setState(() {
+        if (v > _progress) _progress = v; // el avance nunca retrocede
+        _stage = stage;
+      });
+    }
+
     try {
-      final webp = await FfmpegService.exportWebp(e);
+      // WebP y audio se procesan al mismo tiempo para ahorrar tiempo.
+      final (webp, audio) = await (
+        FfmpegService.exportWebp(e, onProgress: (v, label) {
+          wp = v;
+          tick(label);
+        }),
+        FfmpegService.exportAudio(e, onProgress: (v) {
+          ap = v;
+          tick(_stage);
+        }),
+      ).wait;
       if (webp == null) return _msg('No se pudo convertir el video');
-      final audio = await FfmpegService.exportAudio(e);
-      final video = _alsoVideo ? await FfmpegService.exportVideo(e, audio) : null;
+      String? video;
+      if (_alsoVideo) {
+        if (mounted) setState(() => _stage = 'Creando video con sonido');
+        video = await FfmpegService.exportVideo(e, audio, onProgress: (v) {
+          if (mounted) setState(() => _progress = 0.9 + 0.1 * v);
+        });
+      }
+      if (mounted) setState(() => _progress = 1);
       final pack = _pack.text.trim().isEmpty ? 'Mis stickers' : _pack.text.trim();
       await StickerStore.i.add(StickerItem(
         id: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -279,8 +311,14 @@ class _EditorScreenState extends State<EditorScreen> {
         icon: _busy
             ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.auto_awesome),
-        label: Text(_busy ? 'Procesando…' : 'Crear sticker'),
+        label: Text(_busy ? 'Procesando… ${(_progress * 100).round()}%' : 'Crear sticker'),
       ),
+      if (_busy) ...[
+        const SizedBox(height: 12),
+        LinearProgressIndicator(value: _progress, minHeight: 10, borderRadius: BorderRadius.circular(6)),
+        const SizedBox(height: 6),
+        Text('${(_progress * 100).round()}% · $_stage', textAlign: TextAlign.center),
+      ],
     ]);
   }
 }
