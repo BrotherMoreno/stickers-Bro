@@ -1,10 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/sticker_store.dart';
 
-/// Fase 5: stickers guardados por pack, con vista previa del sonido y envío.
+/// Fase 5: stickers guardados por pack. "Agregar a WhatsApp" los instala como stickers reales
+/// (API oficial de packs de WhatsApp). El sonido se envía aparte como audio.
 class MyStickersScreen extends StatefulWidget {
   const MyStickersScreen({super.key});
   @override
@@ -12,6 +18,7 @@ class MyStickersScreen extends StatefulWidget {
 }
 
 class _MyStickersScreenState extends State<MyStickersScreen> {
+  static const _ch = MethodChannel('stickersonido/whatsapp');
   final _player = AudioPlayer();
 
   @override
@@ -20,13 +27,73 @@ class _MyStickersScreenState extends State<MyStickersScreen> {
     super.dispose();
   }
 
-  Future<void> _share(StickerItem s, String what) async {
+  void _msg(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  Future<void> _addToWhatsApp(String pack, List<StickerItem> items) async {
+    try {
+      final ok = <StickerItem>[];
+      for (final s in items) {
+        if (await File(s.webp).length() <= 500 * 1024) ok.add(s);
+      }
+      if (ok.length < 3) {
+        _msg('WhatsApp pide mínimo 3 stickers (de hasta 500 KB) por pack. Tienes ${ok.length}.');
+        return;
+      }
+      final use = ok.take(30).toList();
+      final root = Directory(p.join((await getApplicationSupportDirectory()).path, 'wa'));
+      final id = 'p_${pack.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
+      final dir = Directory(p.join(root.path, id));
+      if (await dir.exists()) await dir.delete(recursive: true);
+      await dir.create(recursive: true);
+
+      final list = <Map<String, String>>[];
+      for (var i = 0; i < use.length; i++) {
+        final name = 's$i.webp';
+        await File(use[i].webp).copy(p.join(dir.path, name));
+        list.add({'file': name, 'emoji': '😀', 'text': use[i].name});
+      }
+
+      // Icono del pack: PNG 96x96 con el primer cuadro del primer sticker.
+      final bytes = await File(use.first.webp).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96, targetHeight: 96);
+      final frame = await codec.getNextFrame();
+      final png = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      await File(p.join(dir.path, 'tray.png')).writeAsBytes(png!.buffer.asUint8List());
+
+      // packs.json lo lee el ContentProvider nativo (conserva los otros packs).
+      final jf = File(p.join(root.path, 'packs.json'));
+      final packs = <Map<String, dynamic>>[];
+      if (await jf.exists()) {
+        for (final e in jsonDecode(await jf.readAsString()) as List) {
+          if (e['id'] != id) packs.add(Map<String, dynamic>.from(e));
+        }
+      }
+      packs.add({
+        'id': id,
+        'name': pack,
+        'publisher': 'StickerSonido',
+        'tray': 'tray.png',
+        'version': DateTime.now().millisecondsSinceEpoch.toString(),
+        'stickers': list,
+      });
+      await jf.writeAsString(jsonEncode(packs));
+
+      await _ch.invokeMethod('addPack', {'id': id, 'name': pack});
+    } on PlatformException catch (e) {
+      _msg(e.message ?? 'No se pudo abrir WhatsApp');
+    } catch (e) {
+      _msg('Error: $e');
+    }
+  }
+
+  Future<void> _menu(StickerItem s, String what) async {
     switch (what) {
-      case 'sticker':
-        await Share.shareXFiles([
-          XFile(s.webp, mimeType: 'image/webp'),
-          if (s.audio != null) XFile(s.audio!, mimeType: 'audio/mp4'),
-        ]);
+      case 'audio':
+        await Share.shareXFiles([XFile(s.audio!, mimeType: 'audio/mp4')]);
+      case 'img':
+        await Share.shareXFiles([XFile(s.webp, mimeType: 'image/webp')]);
       case 'video':
         await Share.shareXFiles([XFile(s.video!, mimeType: 'video/mp4')]);
       case 'delete':
@@ -48,12 +115,12 @@ class _MyStickersScreenState extends State<MyStickersScreen> {
                   initiallyExpanded: true,
                   title: Text('${e.key} (${e.value.length})'),
                   children: [
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        icon: const Icon(Icons.share),
-                        label: const Text('Compartir pack'),
-                        onPressed: () => Share.shareXFiles([for (final s in e.value) XFile(s.webp, mimeType: 'image/webp')]),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: FilledButton.icon(
+                        icon: const Icon(Icons.add_reaction),
+                        label: const Text('Agregar pack a WhatsApp (stickers)'),
+                        onPressed: () => _addToWhatsApp(e.key, e.value),
                       ),
                     ),
                     for (final s in e.value)
@@ -74,10 +141,11 @@ class _MyStickersScreenState extends State<MyStickersScreen> {
                               },
                             ),
                           PopupMenuButton<String>(
-                            onSelected: (v) => _share(s, v),
+                            onSelected: (v) => _menu(s, v),
                             itemBuilder: (_) => [
-                              PopupMenuItem(value: 'sticker', child: Text(s.audio != null ? 'Compartir sticker + audio' : 'Compartir sticker')),
-                              if (s.video != null) const PopupMenuItem(value: 'video', child: Text('Compartir video con sonido')),
+                              if (s.audio != null) const PopupMenuItem(value: 'audio', child: Text('Enviar sonido (audio)')),
+                              const PopupMenuItem(value: 'img', child: Text('Enviar como imagen')),
+                              if (s.video != null) const PopupMenuItem(value: 'video', child: Text('Enviar video con sonido')),
                               const PopupMenuItem(value: 'delete', child: Text('Eliminar')),
                             ],
                           ),
