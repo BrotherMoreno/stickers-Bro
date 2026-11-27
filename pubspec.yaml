@@ -1,4 +1,4 @@
-name: stickersonido
+name: StickersBro-sounds
 description: Editor de stickers animados con sonido para WhatsApp
 publish_to: none
 version: 0.1.0+1
@@ -13,7 +13,7 @@ dependencies:
   image_picker: ^1.1.0
   file_picker: ^8.0.0
   ffmpeg_kit_flutter_new: any   # fork comunitario (ffmpeg_kit oficial fue retirado)
-  record: ^5.1.0
+  record: ^6.0.0 
   audioplayers: ^6.0.0
   path_provider: ^2.1.0
   path: ^1.9.0
