@@ -85,39 +85,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/app/outputs/flutter-apk/StickerSonido-*.apk nativa de Android.
-      - name: Generar proyecto Android
-        run: |
-          flutter create --project-name stickersonido --org com.stickersonido --platforms=android .
-          rm -rf test
-
-      - name: Ajustar minSdk, permiso de micrófono y nombre
-        run: |
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/' android/app/build.gradle.kts || true
-          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle || true
-          sed -i '0,/<manifest[^>]*>/s//&\n    <uses-permission android:name="android.permission.RECORD_AUDIO"\/>/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/android:label="stickersonido"/android:label="StickerSonido"/' android/app/src/main/AndroidManifest.xml
-          grep -n "minSdk" android/app/build.gradle* || true
-          grep -n "RECORD_AUDIO" android/app/src/main/AndroidManifest.xml
-
-      - run: flutter pub get
-
-      - name: Compilar APK (uno por arquitectura)
-        run: flutter build apk --release --split-per-abi
-
-      - name: Renombrar APK
-        run: |
-          cd build/app/outputs/flutter-apk
-          for f in app-*-release.apk; do mv "$f" "StickerSonido-${f#app-}"; done
-          ls -lh *.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: StickerSonido-apk
-          path: build/app/outputs/flutter-apk/StickerSonido-*.apk
-
-      - name: Publicar en Releases (solo con tag vX.Y.Z)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
           files: build/app/outputs/flutter-apk/StickerSonido-*.apk
