@@ -1,0 +1,26 @@
+name: stickersonido
+description: Editor de stickers animados con sonido para WhatsApp
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  video_player: ^2.9.0
+  image_picker: ^1.1.0
+  file_picker: ^8.0.0
+  ffmpeg_kit_flutter_new: any   # fork comunitario (ffmpeg_kit oficial fue retirado)
+  record: ^5.1.0
+  audioplayers: ^6.0.0
+  path_provider: ^2.1.0
+  path: ^1.9.0
+  share_plus: ^10.0.0
+  shared_preferences: ^2.3.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/sounds/
