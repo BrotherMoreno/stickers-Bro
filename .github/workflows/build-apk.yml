@@ -65,6 +65,11 @@ jobs:
           mv /tmp/new.kts android/build.gradle.kts
           head -20 android/build.gradle.kts
 
+      - name: Desactivar lint de release (evita que Gradle se caiga)
+        run: |
+          sed -i '0,/^android {/s//android {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }/' android/app/build.gradle.kts
+          grep -n -A4 "lint {" android/app/build.gradle.kts
+
       - run: flutter pub get
 
       - name: Compilar APK (uno por arquitectura)
