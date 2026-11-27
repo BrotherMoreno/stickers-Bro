@@ -11,7 +11,7 @@ dependencies:
     sdk: flutter
   video_player: ^2.9.0
   image_picker: ^1.1.0
-  file_picker: ^8.0.0
+  file_picker: ^10.0.0
   ffmpeg_kit_flutter_new: any   # fork comunitario (ffmpeg_kit oficial fue retirado)
   record: ^6.0.0 
   audioplayers: ^6.0.0
