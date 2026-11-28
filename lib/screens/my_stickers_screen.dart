@@ -139,13 +139,29 @@ class _MyStickersScreenState extends State<MyStickersScreen> {
 
     // Icono del pack: PNG 96x96 con el primer cuadro del primer sticker.
     final bytes = await File(use.first.webp).readAsBytes();
-    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96, targetHeight: 96);
+    final codec = await ui.instantiateImageCodec(bytes);
     final frame = await codec.getNextFrame();
-    final png = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+    final src = frame.image;
+    // Se reduce a mano a 96x96 (el tamaño de decodificación no se respeta en WebP animados).
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec).drawImageRect(
+      src,
+      ui.Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
+      const ui.Rect.fromLTWH(0, 0, 96, 96),
+      ui.Paint()..filterQuality = ui.FilterQuality.medium,
+    );
+    final small = await rec.endRecording().toImage(96, 96);
+    final png = await small.toByteData(format: ui.ImageByteFormat.png);
     final tray = File(p.join(dir.path, 'tray.png'));
     await tray.writeAsBytes(png!.buffer.asUint8List());
+    final pb = ByteData.sublistView(await tray.readAsBytes());
+    final tw = pb.getUint32(16), th = pb.getUint32(20);
     final trayKb = ((await tray.length()) / 1024).toStringAsFixed(1);
-    rep.writeln('Icono tray.png: $trayKb KB · 96x96');
+    rep.writeln('Icono tray.png: $trayKb KB · ${tw}x$th');
+    if (tw != 96 || th != 96) {
+      rep.writeln('   ✗ el icono debe ser 96x96');
+      ok = false;
+    }
     if (await tray.length() > 50 * 1024) {
       rep.writeln('   ✗ el icono pesa más de 50 KB');
       ok = false;
@@ -169,7 +185,7 @@ class _MyStickersScreenState extends State<MyStickersScreen> {
     });
     await jf.writeAsString(jsonEncode(packs));
 
-    // Prueba del proveedor nativo desde la propia app (lo mismo que hará WhatsApp).
+    // Pruebas del proveedor nativo desde la propia app (lo mismo que hará WhatsApp).
     rep.writeln('\n-- Proveedor nativo --');
     try {
       final native = await _ch.invokeMethod<String>('diagnose') ?? '';
