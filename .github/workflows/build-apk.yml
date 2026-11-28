@@ -126,7 +126,7 @@ jobs:
                   val f = File(context!!.filesDir, "wa/" + id + "/" + name)
                   if (!f.exists()) throw FileNotFoundException(f.path)
                   return AssetFileDescriptor(
-                      ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+                      ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), 0, f.length())
               }
 
               override fun getType(uri: Uri): String? = when (matcher.match(uri)) {
@@ -147,6 +147,7 @@ jobs:
 
           import android.content.ActivityNotFoundException
           import android.content.Intent
+          import android.net.Uri
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
@@ -156,22 +157,81 @@ jobs:
                   super.configureFlutterEngine(flutterEngine)
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stickersonido/whatsapp")
                       .setMethodCallHandler { call, result ->
-                          if (call.method == "addPack") {
-                              val intent = Intent()
-                              intent.action = "com.whatsapp.intent.action.ENABLE_STICKER_PACK"
-                              intent.putExtra("sticker_pack_id", call.argument<String>("id"))
-                              intent.putExtra("sticker_pack_authority", packageName + ".stickercontentprovider")
-                              intent.putExtra("sticker_pack_name", call.argument<String>("name"))
-                              try {
-                                  startActivityForResult(intent, 200)
-                                  result.success(true)
-                              } catch (e: ActivityNotFoundException) {
-                                  result.error("NO_WA", "WhatsApp no está instalado o su versión es muy antigua", null)
+                          when (call.method) {
+                              "addPack" -> {
+                                  val intent = Intent()
+                                  intent.action = "com.whatsapp.intent.action.ENABLE_STICKER_PACK"
+                                  intent.putExtra("sticker_pack_id", call.argument<String>("id"))
+                                  intent.putExtra("sticker_pack_authority", packageName + ".stickercontentprovider")
+                                  intent.putExtra("sticker_pack_name", call.argument<String>("name"))
+                                  try {
+                                      startActivityForResult(intent, 200)
+                                      result.success(true)
+                                  } catch (e: ActivityNotFoundException) {
+                                      result.error("NO_WA", "WhatsApp no está instalado o su versión es muy antigua", null)
+                                  }
                               }
-                          } else {
-                              result.notImplemented()
+                              "diagnose" -> result.success(diagnose())
+                              else -> result.notImplemented()
                           }
                       }
+              }
+
+              private fun diagnose(): String {
+                  val sb = StringBuilder()
+                  try {
+                      val auth = packageName + ".stickercontentprovider"
+                      val base = "content://" + auth
+                      sb.append("authority=" + auth + "\n")
+                      val ids = ArrayList<String>()
+                      val icons = HashMap<String, String>()
+                      val c = contentResolver.query(Uri.parse(base + "/metadata"), null, null, null, null)
+                      if (c == null) {
+                          sb.append("ERROR: el proveedor no responde (metadata = null)\n")
+                      } else {
+                          sb.append("packs=" + c.count + "\n")
+                          val iId = c.getColumnIndex("sticker_pack_identifier")
+                          val iIcon = c.getColumnIndex("sticker_pack_icon")
+                          while (c.moveToNext()) {
+                              ids.add(c.getString(iId))
+                              icons[c.getString(iId)] = c.getString(iIcon)
+                          }
+                          c.close()
+                      }
+                      for (id in ids) {
+                          sb.append("pack " + id + "\n")
+                          sb.append(probe(base, id, icons[id] ?: "tray.png"))
+                          val sc = contentResolver.query(Uri.parse(base + "/stickers/" + id), null, null, null, null)
+                          if (sc == null) {
+                              sb.append("ERROR: stickers/" + id + " = null\n")
+                          } else {
+                              sb.append("stickers=" + sc.count + "\n")
+                              val iFile = sc.getColumnIndex("sticker_file_name")
+                              while (sc.moveToNext()) {
+                                  sb.append(probe(base, id, sc.getString(iFile)))
+                              }
+                              sc.close()
+                          }
+                      }
+                  } catch (e: Throwable) {
+                      sb.append("ERROR: " + e.toString() + "\n")
+                  }
+                  return sb.toString()
+              }
+
+              private fun probe(base: String, id: String, file: String): String {
+                  return try {
+                      val afd = contentResolver.openAssetFileDescriptor(Uri.parse(base + "/stickers_asset/" + id + "/" + file), "r")
+                      if (afd == null) {
+                          "ERROR: " + file + " no se pudo abrir\n"
+                      } else {
+                          val len = afd.length
+                          afd.close()
+                          if (len <= 0) "ERROR: " + file + " longitud=" + len + "\n" else "ok " + file + " " + len + " bytes\n"
+                      }
+                  } catch (e: Throwable) {
+                      "ERROR: " + file + " -> " + e.toString() + "\n"
+                  }
               }
           }
           KT2
@@ -224,6 +284,9 @@ jobs:
           grep -n -A4 "lint {" android/app/build.gradle.kts
 
       - run: flutter pub get
+
+      - name: Generar ícono de la app
+        run: dart run flutter_launcher_icons
 
       - name: Compilar APK (uno por arquitectura)
         run: flutter build apk --release --split-per-abi
